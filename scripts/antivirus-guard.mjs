@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 
 const ROOT = process.cwd();
-const IGNORE_DIRS = new Set(['node_modules', 'dist', '.git']);
+const IGNORE_DIRS = new Set(['node_modules', 'dist', 'build', '.git']);
 const SCAN_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.jsx', '.tsx', '.json', '.html']);
 const CONFIG_FILES = new Set([
   'tailwind.config.js',
@@ -14,14 +14,15 @@ const CONFIG_FILES = new Set([
   'vite.config.ts',
   'eslint.config.js',
 ]);
-const BANNED_ROOT_FILES = ['init', 'init.js', 'init.cjs', 'init.mjs'];
+const BANNED_FILES = new Set(['init', 'init.js', 'init.cjs', 'init.mjs']);
 const SELF_REL = path.normalize('scripts/antivirus-guard.mjs');
 
 const IOC_PATTERNS = [
   { name: 'Known dropper variable (bx)', regex: /\bvar\s+bx\s*=\s*['"]-[0-9-]+['"]/ },
-  { name: 'EtherHiding RPC endpoint', regex: /eth\.blockscout\.com|1rpc\.io\/eth|eth\.drpc\.org|ethereum-rpc\.publicnode\.com|eth-mainnet\.public\.blastapi\.io/i },
+  { name: 'EtherHiding / C2 RPC endpoint', regex: /eth\.blockscout\.com|1rpc\.io\/eth|eth\.drpc\.org|ethereum-rpc\.publicnode\.com|ethereum\.publicnode\.com|eth-mainnet\.public\.blastapi\.io|api\.ethplorer\.io/i },
   { name: 'Whitespace-padded hidden payload', regex: /[ \t]{60,}\S/ },
   { name: 'Obfuscated single-line decoder', regex: /new\s+TextDecoder\s*\(\).*Uint8Array/ },
+  { name: 'Inline dynamic Function dropper', regex: /\batob\s*\(.*new\s+Function\s*\(/ },
 ];
 
 const findings = [];
@@ -30,28 +31,17 @@ function addFinding(file, line, reason) {
   findings.push({ file, line, reason });
 }
 
-function checkRootFiles() {
-  for (const name of BANNED_ROOT_FILES) {
-    const full = path.join(ROOT, name);
-    if (fs.existsSync(full)) {
-      addFinding(name, 1, `Banned dropper file "${name}" exists in repository root`);
-    }
-  }
-}
-
-function checkPackageJson() {
-  const pkgPath = path.join(ROOT, 'package.json');
-  if (!fs.existsSync(pkgPath)) return;
+function checkPackageJson(fullPath, relPath) {
   try {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
     const scripts = pkg.scripts || {};
     for (const [key, val] of Object.entries(scripts)) {
       if (typeof val === 'string' && /\bnode\s+init(\.(js|cjs|mjs))?\b/.test(val)) {
-        addFinding('package.json', 1, `Script "${key}" executes "node init"`);
+        addFinding(relPath, 1, `Script "${key}" executes "node init"`);
       }
     }
   } catch (err) {
-    addFinding('package.json', 1, `Failed to parse package.json: ${err.message}`);
+    addFinding(relPath, 1, `Failed to parse package.json: ${err.message}`);
   }
 }
 
@@ -63,9 +53,19 @@ function walk(dir) {
       }
       continue;
     }
+
     const full = path.join(dir, entry.name);
     const rel = path.relative(ROOT, full);
     if (path.normalize(rel) === SELF_REL) continue;
+
+    if (BANNED_FILES.has(entry.name)) {
+      addFinding(rel, 1, `Banned dropper file "${entry.name}" exists`);
+      continue;
+    }
+
+    if (entry.name === 'package.json') {
+      checkPackageJson(full, rel);
+    }
 
     const ext = path.extname(entry.name).toLowerCase();
     if (!SCAN_EXTS.has(ext)) continue;
@@ -73,8 +73,8 @@ function walk(dir) {
     const content = fs.readFileSync(full, 'utf8');
     const lines = content.split(/\r?\n/);
 
-    if (CONFIG_FILES.has(entry.name) && /createRequire\s*\(\s*import\.meta\.url\s*\)/.test(content)) {
-      addFinding(rel, 1, 'Suspicious createRequire(import.meta.url) injected into config file');
+    if (CONFIG_FILES.has(entry.name) && /createRequire\s*\(/.test(content)) {
+      addFinding(rel, 1, 'Suspicious createRequire(...) injected into config file');
     }
 
     lines.forEach((lineText, idx) => {
@@ -91,8 +91,6 @@ function walk(dir) {
   }
 }
 
-checkRootFiles();
-checkPackageJson();
 walk(ROOT);
 
 if (findings.length > 0) {

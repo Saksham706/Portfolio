@@ -11,7 +11,9 @@ const hooksDir = path.join(gitDir, 'hooks');
 fs.mkdirSync(hooksDir, { recursive: true });
 
 const hookScript = `#!/bin/sh
-node scripts/antivirus-guard.mjs
+if [ -f scripts/antivirus-guard.mjs ]; then
+  node scripts/antivirus-guard.mjs
+fi
 `;
 
 for (const hookName of ['pre-commit', 'pre-push', 'post-merge']) {
