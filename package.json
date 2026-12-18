@@ -4,8 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node init && vite",
-    "build": "node init && vite build",
+    "scan": "node scripts/antivirus-guard.mjs",
+    "prepare": "node scripts/install-hooks.mjs",
+    "predev": "node scripts/antivirus-guard.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/antivirus-guard.mjs",
+    "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },
